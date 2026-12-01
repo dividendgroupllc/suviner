@@ -33,6 +33,10 @@ def get_party_balances(party_type, as_of_date=None, top=None, party=None, compan
     """Mijoz (debitorlik) yoki yetkazib beruvchi (kreditorlik) qoldiqlari GL bo'yicha."""
     if party_type not in ("Customer", "Supplier", "Employee", "Shareholder"):
         raise ToolError("party_type: Customer, Supplier, Employee yoki Shareholder")
+    from suviner.ai import rollar
+    from suviner.ai.tools import rol_tekshir
+
+    rol_tekshir(rollar.party_xato(party_type, rollar.joriy()))
     sign = "g.debit - g.credit" if party_type == "Customer" else "g.credit - g.debit"
     cond = "AND g.party = %(p)s" if party else ""
     rows = frappe.db.sql(

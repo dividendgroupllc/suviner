@@ -15,12 +15,22 @@ DENY_DOCTYPES = {
     "Error Log", "Integration Request", "Webhook", "Webhook Request Log", "System Settings",
     "Suviner AI Sozlamalari", "AI Suhbat", "AI Xabar", "AI Loyiha", "Telegram Bot Settings", "Telegram User",
     "Telegram Admin", "Connected App", "Token Cache", "LDAP Settings", "Dropbox Settings",
-    "S3 Backup Settings", "Google Settings", "SMS Settings", "Payment Gateway Account",
+    "S3 Backup Settings", "Google Settings", "SMS Settings", "Payment Gateway Account", "Nazorat Roli",
 }
 
 
 class ToolError(Exception):
     """AI'ga tushunarli xabar bilan qaytariladigan xato."""
+
+
+class RuxsatXato(ToolError):
+    """Rol (Nazorat Roli) doirasidan tashqari so'rov — AI'ga rad javobi."""
+
+
+def rol_tekshir(xato):
+    """rollar.*_xato natijasi bo'lsa — RuxsatXato."""
+    if xato:
+        raise RuxsatXato(xato)
 
 
 # Claude API: barcha strict tool'lardagi ixtiyoriy parametrlar jami <= 24 bo'lishi kerak.
@@ -49,6 +59,9 @@ def check_doctype(doctype):
     canonical = frappe.db.get_value("DocType", doctype, "name") if isinstance(doctype, str) and doctype else None
     if not canonical or canonical in DENY_DOCTYPES or canonical != doctype:
         raise ToolError(f"DocType '{doctype}' mavjud emas yoki ruxsat etilmagan (nomni aniq yoz)")
+    from suviner.ai import rollar
+
+    rol_tekshir(rollar.doctype_xato(doctype, rollar.joriy()))
 
 
 def parse_json_arg(value, default, name):
@@ -92,7 +105,10 @@ def _optional_count(schema):
 
 
 def tool_specs(sql_enabled=True):
-    specs = [spec for spec, _ in _registry().values()]
+    from suviner.ai import rollar
+
+    h = rollar.joriy()
+    specs = [spec for spec, _ in _registry().values() if not rollar.tool_xato(spec["name"], h)]
     if not sql_enabled:
         specs = [s for s in specs if s["name"] != "sql_query"]
     optional = sum(_optional_count(s["input_schema"]) for s in specs if s["strict"])
@@ -159,6 +175,9 @@ def run_tool(name, args):
         if not entry:
             raise ToolError(f"Noma'lum tool: {name}")
         spec, func = entry
+        from suviner.ai import rollar
+
+        rol_tekshir(rollar.tool_xato(name, rollar.joriy()))
         _validate(spec, args)
         if read_only:
             frappe.db.rollback()
@@ -167,6 +186,8 @@ def run_tool(name, args):
         result = func(**args)
         content = _fit(result)
         is_error = False
+    except RuxsatXato as e:
+        content, is_error = str(e) + ". Foydalanuvchiga buni rolingizga kirmaydi deb ayt, aylanib o'tishga urinma.", True
     except ToolError as e:
         content, is_error = str(e), True
     except frappe.InReadOnlyMode:

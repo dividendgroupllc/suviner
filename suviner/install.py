@@ -21,6 +21,7 @@ qoladi (masalan rename, backfill).
 
 def apply_customizations():
 	"""Barcha maydon/sozlama-retseptlarini qo'llaydi (idempotent)."""
+	from suviner.custom.ai_roli import execute as ai_roli
 	from suviner.custom.kassa_source_link import execute as kassa_source_link
 	from suviner.custom.party_balance_fields import execute as party_balance_fields
 	from suviner.custom.purchase_invoice_dop_rasxod import execute as dop_rasxod_fields
@@ -28,6 +29,7 @@ def apply_customizations():
 	dop_rasxod_fields()
 	party_balance_fields()
 	kassa_source_link()
+	ai_roli()
 
 
 def after_install():

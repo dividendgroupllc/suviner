@@ -4,7 +4,17 @@ import re
 
 import frappe
 
-from suviner.ai.tools import DENY_DOCTYPES, MAX_ROWS, ToolError, check_doctype, parse_json_arg, rows_payload, tool
+from suviner.ai import rollar
+from suviner.ai.tools import (
+    DENY_DOCTYPES,
+    MAX_ROWS,
+    ToolError,
+    check_doctype,
+    parse_json_arg,
+    rol_tekshir,
+    rows_payload,
+    tool,
+)
 
 LAYOUT = {"Section Break", "Column Break", "Tab Break", "HTML", "Button", "Fold", "Heading", "Image"}
 SECRET = {"Password"}
@@ -17,15 +27,17 @@ def search_doctypes(query):
         {"q": f"%{query}%"},
         as_dict=True,
     )
-    return [r for r in rows if r.name not in DENY_DOCTYPES]
+    h = rollar.joriy()
+    return [r for r in rows if r.name not in DENY_DOCTYPES and not rollar.doctype_xato(r.name, h)]
 
 
 def describe_doctype(doctype):
     check_doctype(doctype)
     meta = frappe.get_meta(doctype)
     fields = []
+    h = rollar.joriy()
     for df in meta.fields:
-        if df.fieldtype in LAYOUT or df.fieldtype in SECRET:
+        if df.fieldtype in LAYOUT or df.fieldtype in SECRET or rollar.yopiq_maydon(df.fieldname, h, doctype):
             continue
         f = {"fieldname": df.fieldname, "type": df.fieldtype, "label": df.label}
         if df.fieldtype in ("Link", "Dynamic Link", "Table", "Table MultiSelect", "Select") and df.options:
@@ -45,7 +57,12 @@ def describe_doctype(doctype):
 def _clean(doctype, row):
     meta = frappe.get_meta(doctype)
     secret = {df.fieldname for df in meta.fields if df.fieldtype in SECRET}
-    return {k: v for k, v in row.items() if k not in secret and v not in (None, "")}
+    h = rollar.joriy()
+    return {
+        k: v
+        for k, v in row.items()
+        if k not in secret and v not in (None, "") and not rollar.yopiq_maydon(k, h, doctype)
+    }
 
 
 LINK_REF = re.compile(r"(?<![\w`.])([A-Za-z_]\w*)\s*\.\s*`?[A-Za-z_]")
@@ -62,7 +79,7 @@ def _filter_fields(filters):
     return out
 
 
-def _no_foreign_tables(fields, filters, order_by):
+def _no_foreign_tables(fields, filters, order_by, doctype=None):
     """fields/filters/order_by orqali yopiq jadvalga (`tabUser`.api_key kabi) murojaatni bloklaydi.
 
     Link orqali boshqa jadvalga o'tish (`user.api_key`, `tabUser.api_key`) ham taqiqlangan:
@@ -73,6 +90,9 @@ def _no_foreign_tables(fields, filters, order_by):
             raise ToolError(
                 f"'{ref}': link orqali boshqa jadval maydoni olinmaydi — kerak bo'lsa o'sha doctype'ni alohida o'qi"
             )
+    # rol: tannarx yopiq bo'lsa hisoblangan ustun orqali ham olinmasin (SUM(incoming_rate*qty) as x)
+    refs = [*(fields or []), *_filter_fields(filters), order_by or ""]
+    rol_tekshir(rollar.tannarx_havola_xato(refs, rollar.joriy(), doctype))
     parts = (fields, filters, order_by)
     text = json.dumps(parts, ensure_ascii=False)
     for name in re.findall(r"tab([A-Za-z][\w ]*?)`", text) + re.findall(r"\[\s*\"([^\"]+)\"\s*,\s*\"[^\"]+\"\s*,", text):
@@ -82,12 +102,32 @@ def _no_foreign_tables(fields, filters, order_by):
         raise ToolError("Tizim jadvallariga ruxsat yo'q")
 
 
+def _rol_filtrlari(doctype, filters):
+    """Rol doirasini filtrga qo'shadi: child table — faqat ochiq ota'lar qatorlari; Item Price — tannarx yopiq
+    bo'lsa xarid (buying) narxlari chiqmaydi."""
+    h = rollar.joriy()
+    qosh = []
+    ota = rollar.ota_cheklovi(doctype, h)
+    if ota is not None:
+        qosh.append([doctype, "parenttype", "in", sorted(ota)])
+    if doctype == "Item Price" and rollar.yopiq_maydon("buying", h):
+        qosh.append([doctype, "buying", "=", 0])
+    if not qosh:
+        return filters
+    if isinstance(filters, dict):
+        filters = [[doctype, k, *(v if isinstance(v, (list, tuple)) else ["=", v])] for k, v in filters.items()]
+    return list(filters or []) + qosh
+
+
 def list_records(doctype, filters_json=None, fields=None, order_by=None, limit=None):
     check_doctype(doctype)
     filters = parse_json_arg(filters_json, {}, "filters_json")
-    _no_foreign_tables(fields, filters, order_by)
+    _no_foreign_tables(fields, filters, order_by, doctype)
+    filters = _rol_filtrlari(doctype, filters)
     limit = min(int(limit or 50), MAX_ROWS)
-    rows = frappe.get_list(
+    # Nazorat Roli bilan — doira rol bo'yicha (check_doctype), ERP ruxsati emas
+    getter = frappe.get_all if rollar.erp_ruxsatsiz() else frappe.get_list
+    rows = getter(
         doctype,
         filters=filters,
         fields=fields or ["name"],
@@ -102,13 +142,20 @@ def get_record(doctype, name):
     if not frappe.db.exists(doctype, name):
         raise ToolError(f"{doctype} '{name}' topilmadi")
     doc = frappe.get_doc(doctype, name)
-    doc.check_permission("read")
+    if not rollar.erp_ruxsatsiz():
+        doc.check_permission("read")
+    h = rollar.joriy()
+    ota = rollar.ota_cheklovi(doctype, h)
+    if ota is not None and doc.get("parenttype") not in ota:
+        rol_tekshir(f"Bu qator ({doc.get('parenttype')}) foydalanuvchining roliga kirmaydi")
+    if doctype == "Item Price" and doc.get("buying") and rollar.yopiq_maydon("buying", h):
+        rol_tekshir("Xarid narxi (tannarx) foydalanuvchining roliga kirmaydi")
     data = doc.as_dict(no_default_fields=False)
     out = {}
     meta = frappe.get_meta(doctype)
     for k, v in data.items():
         df = meta.get_field(k)
-        if df and df.fieldtype in SECRET:
+        if (df and df.fieldtype in SECRET) or rollar.yopiq_maydon(k, h, doctype):
             continue
         if isinstance(v, list):
             child = df.options if df else None

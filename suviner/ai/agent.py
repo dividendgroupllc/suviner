@@ -120,7 +120,11 @@ def _text_of(turn):
     return "\n\n".join(parts).strip()
 
 
-def run(suhbat, xabar):
+def run(suhbat, xabar, kontekst=None):
+    """kontekst — api uzatadi, lekin doira bu yerda joriy foydalanuvchidan QAYTA aniqlanadi (fail-closed:
+    kontekstsiz chaqiruv yoki deploy'dan oldin navbatga tushgan job ham cheklovsiz bo'lib qolmaydi)."""
+    from suviner.ai import rollar
+
     user = frappe.session.user
     pub = Publisher(user, suhbat, xabar)
     s = get_settings()
@@ -134,10 +138,22 @@ def run(suhbat, xabar):
         "dashboards": [],
         "on_file": lambda f: pub.send("file", file=f),
         "on_dashboard": lambda d: pub.send("dashboard", dashboard=d),
+        # rol doirasi: aniqlanguncha hech narsa ochiq emas (try ichida xato bo'lsa ham fail-closed)
+        "bolim": None,
+        "cheklov": rollar.huquq(None),
     }
     files, dashboards = frappe.local.suviner_ai["files"], frappe.local.suviner_ai["dashboards"]
+    bolim, rol_matn = None, ""
 
     try:
+        if user == "Administrator":
+            frappe.local.suviner_ai["cheklov"] = None
+        else:
+            bolim = rollar.foydalanuvchi_roli(user)
+            if not bolim:
+                frappe.throw("Sizga AI roli biriktirilmagan — Administrator foydalanuvchi sahifasida «AI roli»ni to'ldirsin")
+            frappe.local.suviner_ai.update({"bolim": bolim, "cheklov": rollar.huquq(bolim)})
+            rol_matn = rollar.ai_rol_matni(bolim)
         client = get_client()
         prepare_voice(suhbat, xabar, pub.send)
         history = build_history(suhbat, xabar)
@@ -147,8 +163,9 @@ def run(suhbat, xabar):
 
         loyiha_matn, loyiha_bloklar = loyiha_kontekst(suhbat)
         system = SYSTEM_PROMPT
-        if loyiha_matn:
-            system = [{"type": "text", "text": SYSTEM_PROMPT}, {"type": "text", "text": loyiha_matn}]
+        if loyiha_matn or rol_matn:
+            system = [{"type": "text", "text": SYSTEM_PROMPT}]
+            system += [{"type": "text", "text": t} for t in (rol_matn, loyiha_matn) if t]
         if loyiha_bloklar and history and history[0]["role"] == "user":
             history[0] = {"role": "user", "content": loyiha_bloklar + list(history[0]["content"])}
         retried_bad_json = False
@@ -310,11 +327,16 @@ def _save(suhbat, xabar, text, turn, audit, totals, status, error, stop_reason, 
 
 def run_sync(text, suhbat=None):
     """Konsoldan sinash: bench --site X execute suviner.ai.agent.run_sync --kwargs "{'text': '...'}" """
-    from suviner.ai.api import _create_messages
+    from suviner.ai.api import _create_messages, _suhbat_roli, _web_kontekst
 
+    kontekst = _web_kontekst()  # joriy foydalanuvchining roli — web chat bilan bir xil doira
+    _suhbat_roli(suhbat, kontekst)
+    yangi = not suhbat
     suhbat, _user_xabar, xabar = _create_messages(text, suhbat)
+    if yangi and kontekst is not None:
+        frappe.db.set_value("AI Suhbat", suhbat, "bolim", kontekst["bolim"])
     frappe.db.commit()
-    run(suhbat, xabar)
+    run(suhbat, xabar, kontekst=kontekst)
     row = frappe.db.get_value("AI Xabar", xabar, ["status", "error", "text", "tool_calls_json", "cost_usd"], as_dict=True)
     print("STATUS:", row.status, row.error or "")
     for a in json.loads(row.tool_calls_json or "[]"):

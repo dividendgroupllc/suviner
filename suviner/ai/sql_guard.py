@@ -113,6 +113,11 @@ def connect():
 
 
 def run_select(sql, max_rows=MAX_ROWS):
+    # rol: erkin SQL faqat cheklovsiz rolda (sql_query, create_file/dashboard'ning sql manbasi — hammasi shu yerdan)
+    from suviner.ai import rollar
+    from suviner.ai.tools import rol_tekshir
+
+    rol_tekshir(rollar.sql_xato(rollar.joriy()))
     sql = validate(sql)
     conn = connect()
     try:

@@ -14,3 +14,4 @@ suviner.patches.add_kassa_source_link
 suviner.patches.backfill_kassa_source_link
 suviner.patches.move_kassa_source_link
 suviner.patches.add_suviner_ai_setup
+suviner.patches.add_nazorat_roli

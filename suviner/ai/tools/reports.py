@@ -63,21 +63,38 @@ def execute_report(report, filters_json=None):
     if not isinstance(filters, dict):
         raise ToolError("filters_json obyekt bo'lishi kerak")
     filters.setdefault("company", frappe.defaults.get_user_default("Company"))
+    from suviner.ai import rollar
+    from suviner.ai.tools import rol_tekshir
+
+    h = rollar.joriy()
+    rol_tekshir(rollar.report_xato(report, filters, h))
     if report == "Sales Analytics":
         filters.setdefault("doc_type", "Sales Invoice")  # bo'lmasa report ichida AttributeError
 
     from frappe.desk.query_report import run
 
-    res = run(report, filters=filters, ignore_prepared_report=True, are_default_filters=False)
+    if rollar.erp_ruxsatsiz():
+        # Nazorat Roli bilan — report rol bo'yicha ochilgan (report_xato), ERP report rollari tekshirilmaydi
+        user = frappe.session.user
+        frappe.set_user("Administrator")
+        try:
+            res = run(report, filters=filters, ignore_prepared_report=True, are_default_filters=False)
+        finally:
+            frappe.set_user(user)
+    else:
+        res = run(report, filters=filters, ignore_prepared_report=True, are_default_filters=False)
     columns = _columns(res.get("columns"))
-    keys = [c["fieldname"] for c in columns]
+    keys = [c["fieldname"] for c in columns]  # ro'yxat qatorlar shu tartibda keladi — avval to'liq ro'yxat bilan
+    # rol: tannarx guruhi yopiq bo'lsa tannarx/marja/qiymat ustunlari olib tashlanadi
+    yopiq = {k for k in keys if rollar.yopiq_maydon(k, h)}
     rows = []
     for r in res.get("result") or []:
         if isinstance(r, dict):
-            rows.append({k: r.get(k) for k in keys if r.get(k) not in (None, "")})
+            rows.append({k: r.get(k) for k in keys if k not in yopiq and r.get(k) not in (None, "")})
         elif isinstance(r, (list, tuple)):
-            rows.append({k: v for k, v in zip(keys, r) if v not in (None, "")})
+            rows.append({k: v for k, v in zip(keys, r) if k not in yopiq and v not in (None, "")})
     rows = [r for r in rows if r]
+    columns = [c for c in columns if c["fieldname"] not in yopiq]
     message = str(res["message"])[:500] if res.get("message") else None
     return columns, rows, filters, message
 

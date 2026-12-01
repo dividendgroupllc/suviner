@@ -8,7 +8,7 @@ import datetime
 
 import frappe
 
-from suviner.ai.tools import ToolError, tool
+from suviner.ai.tools import RuxsatXato, ToolError, tool
 from suviner.ai.tools.files import TABLE_SCHEMA, _is_number, _load_table, context
 
 MAX_KPIS = 6
@@ -153,12 +153,16 @@ def show_dashboard(title, kpis=None, charts=None):
     for k in kpis:
         try:
             built_kpis.append(_kpi(k))
+        except RuxsatXato:
+            raise  # rol rad javobi o'z turi bilan qolsin (run_tool "aylanib o'tma" ko'rsatmasini qo'shadi)
         except ToolError as e:
             raise ToolError(f"KPI '{k.get('label')}': {e}")
     built_charts = []
     for c in charts:
         try:
             built_charts.append(_chart(c))
+        except RuxsatXato:
+            raise
         except ToolError as e:
             raise ToolError(f"Grafik '{c.get('title')}': {e}")
 

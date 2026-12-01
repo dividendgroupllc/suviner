@@ -35,6 +35,7 @@ WHERE TABLE_SCHEMA = '<DB_NAME>'
     'tabHas Role',
     'tabIntegration Request',
     'tabLDAP Settings',
+    'tabNazorat Roli',
     'tabOAuth Authorization Code',
     'tabOAuth Bearer Token',
     'tabOAuth Client',

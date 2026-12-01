@@ -16,6 +16,30 @@ def _check():
     frappe.only_for(ROLES)
 
 
+def _web_kontekst():
+    """Chat doirasi: faqat Administrator — cheklovsiz. Qolgan hamma (System Manager ham) — User.ai_roli
+    (Nazorat Roli) bo'yicha. Chatga kirish "AI Foydalanuvchi" ERP roli bilan (_check)."""
+    u = frappe.session.user
+    if u == "Administrator":
+        return None
+    from suviner.ai.rollar import foydalanuvchi_roli
+
+    bolim = foydalanuvchi_roli(u)
+    if not bolim:
+        frappe.throw("Sizga AI roli biriktirilmagan — AI ma'lumot bera olmaydi. Administrator foydalanuvchi "
+                     "sahifasida «AI roli» maydonini to'ldirsin.", frappe.PermissionError)
+    return {"bolim": bolim}
+
+
+def _suhbat_roli(suhbat, kontekst):
+    """Mavjud suhbat boshqa rol bilan ochilgan bo'lsa davom ettirilmaydi: tarixida avvalgi rol ma'lumoti bor."""
+    if not suhbat or kontekst is None:
+        return
+    if (frappe.db.get_value("AI Suhbat", suhbat, "bolim") or None) != kontekst["bolim"]:
+        frappe.throw("Rolingiz o'zgargan (yoki bu suhbat rollar joriy etilishidan oldin ochilgan) — bu suhbatni "
+                     "davom ettirib bo'lmaydi. Yangi suhbat oching.", frappe.PermissionError)
+
+
 def _own(suhbat):
     owner = frappe.db.get_value("AI Suhbat", suhbat, "user")
     if not owner:
@@ -25,9 +49,12 @@ def _own(suhbat):
 
 
 def _adminmi(user=None):
-    """Boshqalarning suhbatini ko'ra oladi (faqat o'qish): Administrator yoki System Manager."""
+    """Boshqalarning suhbatini ko'ra oladi (faqat o'qish): Administrator yoki cheklovsiz AI rolli System Manager
+    (cheklangan rolli System Manager boshqalarning — masalan Rahbar — suhbatlaridan doirasidan tashqari ma'lumot olmasin)."""
+    from suviner.ai.rollar import cheklovsizmi
+
     user = user or frappe.session.user
-    return user == "Administrator" or "System Manager" in frappe.get_roles(user)
+    return user == "Administrator" or ("System Manager" in frappe.get_roles(user) and cheklovsizmi(user))
 
 
 def _ulashilganmi(suhbat, user):
@@ -42,6 +69,10 @@ def _rejim(suhbat):
     u = frappe.session.user
     if owner == u:
         return "egasi"
+    from suviner.ai.rollar import suhbatni_koradimi
+
+    if not suhbatni_koradimi(u, frappe.db.get_value("AI Suhbat", suhbat, "bolim")):
+        frappe.throw("Bu suhbat boshqa AI roli doirasida — uni ko'ra olmaysiz", frappe.PermissionError)
     if _ulashilganmi(suhbat, u):
         return "ulashilgan"
     if _adminmi(u):
@@ -127,6 +158,8 @@ def send_message(text=None, suhbat=None, files=None, loyiha=None):
     if s.monthly_limit_usd and month_spent_usd() >= s.monthly_limit_usd:
         frappe.throw(f"Oylik AI limiti (${s.monthly_limit_usd}) tugadi. Administratorga murojaat qiling.")
 
+    kontekst = _web_kontekst()
+    _suhbat_roli(suhbat, kontekst)
     if isinstance(files, str):
         files = json.loads(files or "[]")
     if loyiha and not suhbat:
@@ -137,6 +170,8 @@ def send_message(text=None, suhbat=None, files=None, loyiha=None):
     suhbat, user_xabar, xabar = _create_messages(text, suhbat, files)
     if yangi and loyiha:
         frappe.db.set_value("AI Suhbat", suhbat, "loyiha", loyiha)
+    if yangi and kontekst is not None:
+        frappe.db.set_value("AI Suhbat", suhbat, "bolim", kontekst["bolim"])
     frappe.enqueue(
         "suviner.ai.agent.run",
         queue="long",
@@ -144,6 +179,7 @@ def send_message(text=None, suhbat=None, files=None, loyiha=None):
         enqueue_after_commit=True,
         suhbat=suhbat,
         xabar=xabar,
+        kontekst=kontekst,
     )
     return {"suhbat": suhbat, "user_xabar": user_xabar, "xabar": xabar}
 
@@ -240,9 +276,14 @@ def share_conversation(suhbat, users=None):
     if isinstance(users, str):
         users = json.loads(users or "[]")
     users = {u for u in (users or []) if u and u != frappe.session.user}
+    from suviner.ai.rollar import suhbatni_koradimi
+
+    bolim = frappe.db.get_value("AI Suhbat", suhbat, "bolim")
     for u in users:
         if not frappe.db.get_value("User", {"name": u, "enabled": 1, "user_type": "System User"}):
             frappe.throw(f"Foydalanuvchi topilmadi yoki faol emas: {u}")
+        if not suhbatni_koradimi(u, bolim):
+            frappe.throw(f"{get_fullname(u)}: AI roli bu suhbat doirasiga mos emas — ulashib bo'lmaydi")
     from frappe.share import add_docshare, remove
 
     eski = set(_ulash_qatorlari(suhbat))
@@ -261,10 +302,14 @@ def list_shared_with_me():
     if not names:
         return []
     rows = frappe.get_all("AI Suhbat", filters={"name": ["in", names]},
-                          fields=["name", "title", "status", "last_message_at", "modified", "user"],
+                          fields=["name", "title", "status", "last_message_at", "modified", "user", "bolim"],
                           order_by="modified desc", limit_page_length=200)
+    from suviner.ai.rollar import suhbatni_koradimi
+
+    rows = [r for r in rows if suhbatni_koradimi(frappe.session.user, r.bolim)]
     for r in rows:
         r["egasi"] = get_fullname(r.user)
+        r.pop("bolim", None)
     return rows
 
 

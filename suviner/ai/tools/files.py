@@ -13,7 +13,7 @@ from decimal import Decimal
 import frappe
 from frappe.utils import escape_html, format_datetime, get_fullname, md_to_html, now_datetime, strip_html
 
-from suviner.ai.tools import ToolError, parse_json_arg, tool
+from suviner.ai.tools import RuxsatXato, ToolError, parse_json_arg, tool
 
 MAX_TABLES = 10
 XLSX_MAX_ROWS = 20_000
@@ -324,6 +324,8 @@ def create_file(format, title, tables, summary_markdown=None):
                 raise ToolError("tables elementi obyekt bo'lishi kerak")
             try:
                 loaded.append(_load_table(t, max_rows))
+            except RuxsatXato:
+                raise  # rol rad javobi o'z turi bilan qolsin
             except ToolError as e:
                 raise ToolError(f"'{t.get('title')}' jadvali: {e}")
     finally:
