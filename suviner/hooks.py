@@ -156,6 +156,10 @@ after_migrate = "suviner.install.after_migrate"
 # }
 
 doc_events = {
+	"Item": {
+		# Barcode'siz tovarga avtomatik ichki EAN-13 (200...) beriladi
+		"before_validate": "suviner.overrides.item.before_validate",
+	},
 	"Purchase Invoice": {
 		"validate": "suviner.overrides.purchase_invoice.validate",
 		"on_submit": "suviner.overrides.purchase_invoice.on_submit",
