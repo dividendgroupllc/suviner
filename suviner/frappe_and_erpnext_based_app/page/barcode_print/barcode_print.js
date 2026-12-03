@@ -1,6 +1,9 @@
 // Barcode Chop Etish — tovar tanlab, sonini kiritib, barcode yorliqlarini chop etish
 const BC_API = "suviner.frappe_and_erpnext_based_app.page.barcode_print.barcode_print.";
 const BC_SETTINGS_KEY = "suviner_barcode_print_settings";
+// Do'kondagi stiker: 58×40 mm, oraliq (gap) ~4 mm — Xprinter XP-365B self-test va rulon rasmi bo'yicha
+const BC_DEFAULTS = { v: 2, width: 58, height: 40, offset_x: 0, offset_y: 0 };
+const BC_PRESETS = ["58×40", "58×30", "50×30", "40×30", "30×20"];
 
 frappe.pages["barcode-print"].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({
@@ -15,10 +18,9 @@ class BarcodePrint {
 	constructor(page) {
 		this.page = page;
 		this.rows = []; // {item_code, item_name, barcode, qty}
-		this.settings = Object.assign(
-			{ width: 58, height: 40 },
-			JSON.parse(localStorage.getItem(BC_SETTINGS_KEY) || "{}")
-		);
+		const saved = JSON.parse(localStorage.getItem(BC_SETTINGS_KEY) || "{}");
+		// Eski (v1) saqlangan o'lchamlar noto'g'ri bo'lishi mumkin — yangi standartdan boshlaymiz
+		this.settings = Object.assign({}, BC_DEFAULTS, saved.v === BC_DEFAULTS.v ? saved : {});
 		this.make_fields();
 		this.make_body();
 		this.page.set_primary_action(__("Chop etish"), () => this.print(), "printer");
@@ -71,12 +73,54 @@ class BarcodePrint {
 	}
 
 	open_settings() {
+		const cur = `${flt(this.settings.width)}×${flt(this.settings.height)}`;
 		const d = new frappe.ui.Dialog({
 			title: __("Yorliq o'lchami"),
 			size: "small",
 			fields: [
+				{
+					fieldname: "preset",
+					label: __("Stiker o'lchami (mm)"),
+					fieldtype: "Select",
+					options: [...BC_PRESETS, __("Boshqa")].join("\n"),
+					default: BC_PRESETS.includes(cur) ? cur : __("Boshqa"),
+					change: () => {
+						const p = d.get_value("preset");
+						if (!BC_PRESETS.includes(p)) return;
+						const [w, h] = p.split("×").map(flt);
+						d.set_value("width", w);
+						d.set_value("height", h);
+					},
+				},
+				{ fieldtype: "Section Break" },
 				{ fieldname: "width", label: __("Eni (mm)"), fieldtype: "Float", reqd: 1, default: this.settings.width },
+				{ fieldtype: "Column Break" },
 				{ fieldname: "height", label: __("Bo'yi (mm)"), fieldtype: "Float", reqd: 1, default: this.settings.height },
+				{ fieldtype: "Section Break", label: __("Siljitish (markazga to'g'rilash)") },
+				{
+					fieldname: "offset_x",
+					label: __("Chapga/o'ngga (mm)"),
+					fieldtype: "Float",
+					default: this.settings.offset_x,
+					description: __("Musbat — o'ngga, manfiy — chapga"),
+				},
+				{ fieldtype: "Column Break" },
+				{
+					fieldname: "offset_y",
+					label: __("Tepaga/pastga (mm)"),
+					fieldtype: "Float",
+					default: this.settings.offset_y,
+					description: __("Musbat — pastga, manfiy — tepaga"),
+				},
+				{ fieldtype: "Section Break" },
+				{
+					fieldname: "hint",
+					fieldtype: "HTML",
+					options: `<div class="text-muted small">
+						${__("Muhim: printer drayverida ham qog'oz o'lchami xuddi shu bo'lishi kerak (masalan 58×40 mm, gap 4 mm).")}<br>
+						${__("Chrome chop etish oynasida: Margins — None, Scale — Default, Headers and footers — o'chiq.")}
+					</div>`,
+				},
 			],
 			primary_action_label: __("Saqlash"),
 			primary_action: (v) => {
@@ -84,18 +128,29 @@ class BarcodePrint {
 					frappe.msgprint(__("Eni va bo'yi 0 dan katta bo'lishi kerak"));
 					return;
 				}
+				this.save_setting("v", BC_DEFAULTS.v);
 				this.save_setting("width", flt(v.width));
 				this.save_setting("height", flt(v.height));
+				this.save_setting("offset_x", flt(v.offset_x));
+				this.save_setting("offset_y", flt(v.offset_y));
 				d.hide();
 				this.render();
 				frappe.show_alert({ message: __("Saqlandi"), indicator: "green" });
+			},
+			secondary_action_label: __("Standartga qaytarish"),
+			secondary_action: () => {
+				["width", "height", "offset_x", "offset_y"].forEach((k) => d.set_value(k, BC_DEFAULTS[k]));
+				d.set_value("preset", `${BC_DEFAULTS.width}×${BC_DEFAULTS.height}`);
 			},
 		});
 		d.show();
 	}
 
 	size_text() {
-		return `${flt(this.settings.width) || 58} × ${flt(this.settings.height) || 40} mm`;
+		const s = this.settings;
+		let t = `${flt(s.width) || 58} × ${flt(s.height) || 40} mm`;
+		if (flt(s.offset_x) || flt(s.offset_y)) t += ` (${__("siljitish")}: X ${flt(s.offset_x)}, Y ${flt(s.offset_y)} mm)`;
+		return t;
 	}
 
 	make_body() {
@@ -241,7 +296,7 @@ class BarcodePrint {
 		}
 
 		const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Barcode</title>
-			<style>${bc_print_css(w, h)}</style></head>
+			<style>${bc_print_css(w, h, flt(this.settings.offset_x), flt(this.settings.offset_y))}</style></head>
 			<body>${labels.join("")}</body></html>`;
 
 		$("#bc-print-frame").remove();
@@ -263,13 +318,13 @@ class BarcodePrint {
 
 // Yorliq: tepada tovar kodi, o'rtada barcode chizmasi, ostida barcode raqami (SVG ichida)
 function bc_label_html(r) {
-	return `<div class="bc-label">
+	return `<div class="bc-label"><div class="bc-inner">
 		<div class="bc-code">${frappe.utils.escape_html(r.item_code)}</div>
 		<div class="bc-svg">${bc_barcode_svg(r.barcode)}</div>
-	</div>`;
+	</div></div>`;
 }
 
-function bc_print_css(w, h) {
+function bc_print_css(w, h, ox = 0, oy = 0) {
 	// Shrift o'lchamlari yorliq balandligiga moslashadi
 	const code_pt = Math.max(6, Math.min(11, h * 0.22));
 	// Har bir yorliq — alohida sahifa (yorliq printeri)
@@ -280,10 +335,13 @@ function bc_print_css(w, h) {
 		* { box-sizing: border-box; margin: 0; padding: 0; }
 		html, body { font-family: Arial, Helvetica, sans-serif; color: #000; }
 		${page}
-		.bc-label {
-			width: ${w}mm; height: ${h}mm; padding: 1.5mm 2mm;
+		.bc-label { width: ${w}mm; height: ${h}mm; overflow: hidden; }
+		/* Kontent — yorliq ichida, X/Y siljitish bilan (printer surib chiqarsa to'g'rilash uchun) */
+		.bc-inner {
+			width: 100%; height: 100%; padding: 1.5mm 2mm;
+			transform: translate(${ox}mm, ${oy}mm);
 			display: flex; flex-direction: column; align-items: center; justify-content: space-between;
-			overflow: hidden; text-align: center;
+			text-align: center;
 		}
 		.bc-svg { flex: 1 1 0; width: 100%; min-height: 0; position: relative; margin: 0.8mm 0 0.3mm; }
 		.bc-svg svg, .bc-svg > div { position: absolute; inset: 0; width: 100%; height: 100%; }
